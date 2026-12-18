@@ -43,7 +43,7 @@ pnpm start:dev          # http://localhost:4000
 | `pnpm prisma:deploy` | Apply existing migrations (CI, staging, production) |
 | `pnpm prisma:check` | Fails if the database and `schema.prisma` differ, for example after a schema change without a migration |
 | `pnpm db:seed` | Seed the default standards and, outside production, the initial team |
-| `pnpm admin:add <email> "<name>"` | Make someone an admin from the command line, with a password if they have none |
+| `pnpm admin:add <email> "<name>"` | Make someone an admin from the command line, with a new password |
 | `pnpm user:password <email>` | Give someone on the team a new password |
 | `pnpm infra:up` / `pnpm infra:down` | Start or stop the local Docker services |
 
@@ -61,7 +61,7 @@ src/
   __bootstrap__/         prefix and versioning, CORS, Swagger
   __helpers__/           shared enums (EVK = environment variable keys)
   common/                the one error shape for every failure, shared pipes and helpers
-  auth/                  token check, roles, sign-in
+  auth/                  token check, roles, sign-up and sign-in
   user/                  GET /me and the team (admins change it)
   project/               projects and their badge counts
   feature/               the features board, and the rule for Done
@@ -87,6 +87,8 @@ src/<feature>/v1/dtos/          Zod schemas, wrapped with createZodDto
 ## Sign-in and access
 
 - Every route needs a token unless it is marked `@Public()`. Add `@Roles(SystemRole.ADMIN)` to limit a route to admins, and `@CurrentUser()` to get the signed-in person.
+- Anyone with an email on `ALLOWED_EMAIL_DOMAIN` can create an account (`POST /auth/sign-up`), and `*` accepts any email address. They join as a member at peer level, and only an admin can change that.
+- **Email addresses aren't confirmed yet**, because the API can't send email. Someone could sign up with an address that isn't theirs, and members see every project. Until that is built, run the app only where outsiders can't open it. For the same reason, sign-up always refuses an email that is already known, and `admin:add` always sets a new password.
 - People sign in with email and password (`POST /auth/sign-in`). Only a salted scrypt hash is stored, in its own table, and each account gets 10 tries every 15 minutes. After that the web app signs the tokens. The contract is in `src/auth/auth.constants.ts`, and mirrored in the web app's `lib/api-token.ts`.
 - Give someone a first password, or a new one if they forgot theirs, with `pnpm user:password <email>`. It is shown once. A new password ends every session that person has open.
 
@@ -103,10 +105,10 @@ src/<feature>/v1/dtos/          Zod schemas, wrapped with createZodDto
 
 ## The first admin
 
-Only an admin can add people, so each new environment needs one from the command line:
+Everyone who signs up is a member, so each new environment needs its first admin from the command line:
 
 ```bash
 pnpm admin:add person@growrwanda.com "Their Name"
 ```
 
-If someone with that name is already on the team, they get this email and become an admin. That is also how to correct a seeded address: `prisma/seed-data/team.ts` guesses each email as `firstname@ALLOWED_EMAIL_DOMAIN`, and a wrong one is refused at sign-in.
+It prints a new password once, even if they had signed up already. If someone with that name is already on the team, they get this email and become an admin. That is also how to correct a seeded address: `prisma/seed-data/team.ts` guesses each email as `firstname@ALLOWED_EMAIL_DOMAIN`, and a wrong one is refused at sign-in.

@@ -1,3 +1,4 @@
+import { ANY_DOMAIN } from '../src/auth/email-domain';
 import { savePassword } from '../src/auth/password';
 import { WorkType } from '../src/generated/prisma/enums';
 import { allowedDomain, scriptClient } from './client';
@@ -36,7 +37,8 @@ async function main() {
 
     // Matched by name, which is unique: once an admin corrects someone's email
     // in the app, running the seed again must not add that person twice.
-    const domain = allowedDomain();
+    const allowed = allowedDomain();
+    const domain = allowed === ANY_DOMAIN ? 'growrwanda.com' : allowed;
     for (const { mailbox, ...person } of INITIAL_TEAM) {
       const user = await prisma.user.upsert({
         where: { name: person.name },
