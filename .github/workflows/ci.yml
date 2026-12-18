@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    name: Lint, type-check, test, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pg
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      APP_URL: http://localhost:3000
+      API_URL: http://localhost:4000
+      DATABASE_URL: postgresql://postgres:pg@localhost:5432/postgres
+      TEST_DATABASE_URL: postgresql://postgres:pg@localhost:5432/secondlook_test
+      REDIS_URL: redis://localhost:6379
+      AUTH_SECRET: ci-only-secret
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm prisma:deploy
+      # Fails when schema.prisma was changed without creating a migration.
+      - run: pnpm prisma:check
+      - run: pnpm db:seed
+      - run: pnpm test
+      - run: pnpm test:e2e
+      - run: pnpm build

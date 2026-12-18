@@ -1,0 +1,38 @@
+# Local development services (Requirments.md §13.2). Start with `pnpm infra:up`.
+# These passwords are for local use only.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: secondlook
+      POSTGRES_PASSWORD: secondlook
+      POSTGRES_DB: secondlook
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U secondlook"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  # S3-compatible storage for uploaded emails and transcripts (phase 5). The
+  # requirements name MinIO, but its image is no longer on Docker Hub. RustFS
+  # speaks the same S3 API on the same ports, so nothing else changes.
+  storage:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: secondlook
+      RUSTFS_SECRET_KEY: secondlook-local
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [storagedata:/data]
+volumes:
+  pgdata:
+  storagedata:

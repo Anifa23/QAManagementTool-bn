@@ -1,0 +1,410 @@
+// Second Look data model. Source: Requirments.md §5.1.
+// All IDs are UUIDs. Codes such as F-3 or T-12 are numbered per project
+// through `num`, unique on (projectId, num).
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "cjs"
+  generatedFileExtension = "ts"
+  importFileExtension    = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Department {
+  ENGINEERING
+  DESIGN
+  OPERATIONS
+  ACCOUNTING
+  LEADERSHIP
+}
+
+enum WorkType {
+  CODE
+  DESIGN
+  ACCOUNTING_REPORTS
+  DOCUMENTS
+  CLIENT_EMAILS
+}
+
+enum ReviewLevel {
+  PEER
+  LEAD
+  DIRECTOR
+  CEO
+}
+
+enum SystemRole {
+  MEMBER
+  ADMIN
+}
+
+enum FeatureStatus {
+  REQUESTED
+  IN_PROGRESS
+  IN_QA
+  DONE
+}
+
+enum Priority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum FeatureSource {
+  CLIENT_EMAIL
+  CLIENT_CALL
+  INTERNAL
+}
+
+enum TestKind {
+  AUTOMATED
+  AI
+  MANUAL
+}
+
+enum TestResult {
+  NOT_RUN
+  PASS
+  FAIL
+  BLOCKED
+}
+
+enum TestOrigin {
+  MANUAL
+  AI
+  CLIENT_SOURCE
+  CLIENT_CORRECTION
+}
+
+enum Severity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum FoundBy {
+  AUTOMATED_TEST
+  AI_CHECK
+  INTERNAL_REVIEW
+  CLIENT
+}
+
+enum BugStatus {
+  OPEN
+  FIXING
+  FIXED
+  VERIFIED
+}
+
+enum Risk {
+  ROUTINE
+  IMPORTANT
+  BUSINESS_CRITICAL
+}
+
+enum ReviewStatus {
+  IN_REVIEW
+  CHANGES
+  APPROVED
+}
+
+enum StageStatus {
+  PENDING
+  WAITING
+  APPROVED
+  CHANGES
+}
+
+enum SourceKind {
+  EMAIL
+  RECORDING
+}
+
+enum RequirementSourceKind {
+  EMAIL
+  RECORDING
+  ASANA
+  OTHER
+}
+
+model User {
+  id          String      @id @default(uuid())
+  email       String      @unique
+  name        String      @unique // FR-STD-5
+  jobTitle    String
+  department  Department
+  reviewLevel ReviewLevel @default(PEER)
+  role        SystemRole  @default(MEMBER)
+  active      Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  password Password?
+
+  // People are deactivated, never deleted (BR-TEAM-2), so history keeps their names.
+  featuresOwned    Feature[]
+  testsRun         TestCase[]
+  testRuns         TestRun[]
+  bugsReported     Bug[]         @relation("BugReporter")
+  bugsAssigned     Bug[]         @relation("BugAssignee")
+  bugsFixed        Bug[]         @relation("BugFixer")
+  bugsVerified     Bug[]         @relation("BugVerifier")
+  reviewsAuthored  Review[]
+  reviewStages     ReviewStage[]
+  aiChecks         AiCheck[]
+  sourcesAdded     Source[]
+  standardsUpdated Standard[]
+  auditLogs        AuditLog[]
+}
+
+// Apart from User, so that reading a person never reads their password hash.
+model Password {
+  userId     String   @id
+  hash       String // scrypt, see src/auth/password.ts
+  sessionKey String   @default(uuid()) // new with every password, which ends older sessions
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Project {
+  id            String     @id @default(uuid())
+  name          String
+  client        String
+  department    Department
+  workType      WorkType
+  inbox         String? // client address or Gmail label
+  codeUnderTest String?    @db.Text // JS module used by automated tests (v1)
+  repoUrl       String? // later: pull code from the repo instead
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  features      Feature[]
+  tests         TestCase[]
+  bugs          Bug[]
+  reviews       Review[]
+  sources       Source[]
+
+  @@index([department])
+}
+
+model Feature {
+  id               String        @id @default(uuid())
+  projectId        String
+  num              Int
+  title            String
+  description      String?       @db.Text
+  acceptance       String[] // one testable criterion per item
+  status           FeatureStatus @default(REQUESTED)
+  priority         Priority      @default(MEDIUM)
+  ownerId          String?
+  source           FeatureSource @default(INTERNAL)
+  openQuestion     String?
+  changesFeatureId String? // set when extracted from a source that changes an existing feature
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  project          Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  owner            User?         @relation(fields: [ownerId], references: [id])
+  changesFeature   Feature?      @relation("FeatureChange", fields: [changesFeatureId], references: [id], onDelete: SetNull)
+  changedBy        Feature[]     @relation("FeatureChange")
+  tests            TestCase[]
+  bugs             Bug[]
+
+  requirementSources RequirementSource[]
+
+  @@unique([projectId, num])
+}
+
+// Where a feature's requirements are to be fetched from. What has been fetched
+// or pasted is a Source.
+model RequirementSource {
+  id        String                @id @default(uuid())
+  featureId String
+  order     Int
+  kind      RequirementSourceKind
+  reference String? // a link; for EMAIL an address or Gmail label, or null for the project inbox
+  feature   Feature               @relation(fields: [featureId], references: [id], onDelete: Cascade)
+
+  @@unique([featureId, order])
+}
+
+model TestCase {
+  id          String     @id @default(uuid())
+  projectId   String
+  num         Int
+  featureId   String? // tests stay (unlinked) if the feature is deleted
+  title       String
+  kind        TestKind
+  steps       String?    @db.Text // manual / AI
+  expected    String?    @db.Text
+  code        String?    @db.Text // automated: body of an async function
+  origin      TestOrigin @default(MANUAL)
+  result      TestResult @default(NOT_RUN)
+  lastError   String?    @db.Text
+  lastLogs    String[]
+  runById     String?
+  runAt       DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  runs        TestRun[]
+  feature     Feature?   @relation(fields: [featureId], references: [id], onDelete: SetNull) // FR-FEA-7
+  runBy       User?      @relation(fields: [runById], references: [id])
+  bugsFound   Bug[]      @relation("BugFoundByTest")
+  bugsGuarded Bug[]      @relation("BugRegressionTest")
+
+  @@unique([projectId, num])
+  @@index([featureId])
+}
+
+model TestRun {
+  id         String     @id @default(uuid())
+  testId     String
+  result     TestResult
+  byUserId   String?
+  byRunner   Boolean    @default(false)
+  durationMs Int?
+  error      String?    @db.Text
+  logs       String[]
+  createdAt  DateTime   @default(now())
+  test       TestCase   @relation(fields: [testId], references: [id], onDelete: Cascade)
+  byUser     User?      @relation(fields: [byUserId], references: [id])
+
+  @@index([testId, createdAt])
+}
+
+model Bug {
+  id               String    @id @default(uuid())
+  projectId        String
+  num              Int
+  featureId        String?
+  title            String
+  details          String?   @db.Text
+  severity         Severity  @default(MEDIUM)
+  foundBy          FoundBy   @default(INTERNAL_REVIEW)
+  status           BugStatus @default(OPEN)
+  reporterId       String
+  assigneeId       String?
+  testId           String? // test that found it
+  regressionTestId String? // required when foundBy = CLIENT
+  fixedById        String?
+  fixedAt          DateTime?
+  verifiedById     String?
+  verifiedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  project          Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  feature          Feature?  @relation(fields: [featureId], references: [id], onDelete: SetNull) // FR-FEA-7
+  reporter         User      @relation("BugReporter", fields: [reporterId], references: [id])
+  assignee         User?     @relation("BugAssignee", fields: [assigneeId], references: [id])
+  fixedBy          User?     @relation("BugFixer", fields: [fixedById], references: [id])
+  verifiedBy       User?     @relation("BugVerifier", fields: [verifiedById], references: [id])
+  test             TestCase? @relation("BugFoundByTest", fields: [testId], references: [id], onDelete: SetNull)
+  regressionTest   TestCase? @relation("BugRegressionTest", fields: [regressionTestId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, num])
+  @@index([featureId])
+  @@index([assigneeId, status])
+  @@index([reporterId, status])
+}
+
+model Review {
+  id           String        @id @default(uuid())
+  projectId    String
+  num          Int
+  title        String
+  workType     WorkType
+  authorId     String
+  clientFacing Boolean
+  risk         Risk
+  content      String        @db.Text
+  status       ReviewStatus  @default(IN_REVIEW)
+  round        Int           @default(1)
+  approvedAt   DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stages       ReviewStage[]
+  aiChecks     AiCheck[]
+  author       User          @relation(fields: [authorId], references: [id])
+
+  @@unique([projectId, num])
+  @@index([authorId, status])
+}
+
+model ReviewStage {
+  id         String      @id @default(uuid())
+  reviewId   String
+  order      Int
+  level      ReviewLevel
+  status     StageStatus @default(PENDING)
+  reviewerId String?
+  note       String?     @db.Text
+  decidedAt  DateTime?
+  review     Review      @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  reviewer   User?       @relation(fields: [reviewerId], references: [id])
+
+  @@unique([reviewId, order])
+  @@index([reviewerId, status]) // reviewer load (BR-REV-4)
+}
+
+model AiCheck {
+  id            String   @id @default(uuid())
+  reviewId      String
+  round         Int // stale when round < review.round
+  summary       String   @db.Text
+  findings      Json // [{severity, issue, where, suggestion}]
+  couldNotCheck String[]
+  model         String
+  byUserId      String
+  createdAt     DateTime @default(now())
+  review        Review   @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  byUser        User     @relation(fields: [byUserId], references: [id])
+
+  @@index([reviewId, round])
+}
+
+model Source {
+  id        String     @id @default(uuid())
+  projectId String
+  kind      SourceKind
+  title     String
+  from      String?
+  date      DateTime
+  text      String     @db.Text // max 150,000 characters
+  fileKey   String? // original upload in S3
+  usedFor   String[] // "features", "manual tests", "automated tests"
+  addedById String
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  project   Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  addedBy   User       @relation(fields: [addedById], references: [id])
+
+  @@index([projectId, date])
+}
+
+model Standard {
+  workType    WorkType @id
+  lines       String[] // one check per line
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+  updatedBy   User?    @relation(fields: [updatedById], references: [id])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  action    String // e.g. "bug.verify", "review.approve"
+  entity    String
+  entityId  String
+  data      Json?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
