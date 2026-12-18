@@ -7,7 +7,10 @@ import { AuditService } from '../../../audit/v1/services/audit.service';
 import { BUG_INCLUDE } from '../../../bug/v1/dtos/bug.dto';
 import { assertLinks, lockProject } from '../../../common/utils/project-scope';
 import { Prisma, User } from '../../../generated/prisma/client';
-import { FeatureStatus } from '../../../generated/prisma/enums';
+import {
+  FeatureStatus,
+  RequirementSourceKind,
+} from '../../../generated/prisma/enums';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { TEST_CASE_INCLUDE } from '../../../test-case/v1/dtos/test-case.dto';
 import {
@@ -22,12 +25,23 @@ import {
 } from '../dtos/requirement-source';
 import { doneProblem } from './done-rule';
 
-/** The columns that follow from where a feature's requirements are. */
-function sourceData(sources: RequirementSourceInput[]) {
+/**
+ * The columns that follow from where a feature's requirements are. An email is
+ * looked for in the mailbox of whoever saves the feature, unless they name
+ * another one.
+ */
+function sourceData(sources: RequirementSourceInput[], actor: User) {
   return {
     source: featureSourceOf(sources),
     requirementSources: {
-      create: sources.map((source, order) => ({ ...source, order })),
+      create: sources.map(({ kind, subject, reference }, order) => ({
+        order,
+        kind,
+        subject,
+        reference:
+          reference ??
+          (kind === RequirementSourceKind.EMAIL ? actor.email : null),
+      })),
     },
   };
 }
@@ -64,14 +78,18 @@ export class FeatureService {
     return feature;
   }
 
-  create(projectId: string, input: CreateFeatureDto): Promise<FeatureRow> {
+  create(
+    projectId: string,
+    input: CreateFeatureDto,
+    actor: User,
+  ): Promise<FeatureRow> {
     return this.prisma.$transaction(async (tx) => {
       await lockProject(tx, projectId);
       await assertLinks(tx, projectId, { personId: input.ownerId });
       if (input.status === FeatureStatus.DONE) {
         throw new ConflictException(doneProblem({ tests: [], bugs: [] }));
       }
-      return this.insert(tx, projectId, input);
+      return this.insert(tx, projectId, input, actor);
     });
   }
 
@@ -84,6 +102,7 @@ export class FeatureService {
       ...input
     }: Pick<CreateFeatureDto, 'title' | 'requirementSources'> &
       Partial<CreateFeatureDto>,
+    actor: User,
   ): Promise<FeatureRow> {
     const { _max } = await tx.feature.aggregate({
       where: { projectId },
@@ -92,7 +111,7 @@ export class FeatureService {
     return tx.feature.create({
       data: {
         ...input,
-        ...sourceData(requirementSources),
+        ...sourceData(requirementSources, actor),
         projectId,
         num: (_max.num ?? 0) + 1,
       },
@@ -100,7 +119,11 @@ export class FeatureService {
     });
   }
 
-  update(id: string, input: UpdateFeatureDto): Promise<FeatureRow> {
+  update(
+    id: string,
+    input: UpdateFeatureDto,
+    actor: User,
+  ): Promise<FeatureRow> {
     return this.prisma.$transaction(async (tx) => {
       const feature = await tx.feature.findUnique({
         where: { id },
@@ -129,7 +152,7 @@ export class FeatureService {
         where: { id },
         data: {
           ...data,
-          ...(requirementSources && sourceData(requirementSources)),
+          ...(requirementSources && sourceData(requirementSources, actor)),
         },
         include: FEATURE_INCLUDE,
       });

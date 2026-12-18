@@ -18,12 +18,11 @@ import {
 } from '../../../generated/prisma/enums';
 import { testCaseSchema } from '../../../test-case/v1/dtos/test-case.dto';
 import {
-  DEFAULT_REQUIREMENT_SOURCES,
   requirementSources,
   requirementSourceSchema,
 } from './requirement-source';
 
-const title = line('Enter a title for the feature.');
+const title = line('Enter a name for the feature.');
 /** One testable criterion per item. Blank lines from the form are dropped. */
 const acceptance = z
   .array(z.string().trim().max(500))
@@ -41,7 +40,7 @@ const fields = {
 export const newProjectFeature = z.strictObject({
   title,
   description: optionalText(),
-  requirementSources: requirementSources.default(DEFAULT_REQUIREMENT_SOURCES),
+  requirementSources: requirementSources.default([]),
 });
 
 /** FR-FEA-3 */
@@ -51,7 +50,7 @@ export class CreateFeatureDto extends createZodDto(
     acceptance: acceptance.default([]),
     status: z.enum(FeatureStatus).default(FeatureStatus.REQUESTED),
     priority: z.enum(Priority).default(Priority.MEDIUM),
-    requirementSources: requirementSources.default(DEFAULT_REQUIREMENT_SOURCES),
+    requirementSources: requirementSources.default([]),
   }),
 ) {}
 
@@ -100,7 +99,7 @@ export const FEATURE_INCLUDE = {
   tests: { select: { num: true, result: true }, orderBy: { num: 'asc' } },
   bugs: { select: { num: true, status: true }, orderBy: { num: 'asc' } },
   requirementSources: {
-    select: { kind: true, reference: true },
+    select: { kind: true, subject: true, reference: true },
     orderBy: { order: 'asc' },
   },
 } satisfies Prisma.FeatureInclude;

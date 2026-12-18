@@ -138,18 +138,24 @@ describe('Features, tests and bugs', () => {
     ]);
   });
 
-  it('keeps where the requirements are, with the project inbox as default', async () => {
+  it('keeps where the requirements are, and which email or recording', async () => {
     const feature = await add('features', { title: 'Promo codes' });
     expect(feature).toMatchObject({
-      requirementSources: [{ kind: 'EMAIL', reference: null }],
-      source: 'CLIENT_EMAIL',
+      requirementSources: [],
+      source: 'INTERNAL',
     });
-    const places = [
-      { kind: 'ASANA', reference: 'https://app.asana.com/0/1/2' },
-      { kind: 'RECORDING', reference: 'https://drive.google.com/file/d/1' },
-    ];
     const change = (body: object) =>
       call(habib, 'patch', `/features/${feature.id}`, body);
+    const kickOff = { kind: 'RECORDING', subject: 'Kick-off with Client A' };
+    const places = [
+      {
+        kind: 'ASANA',
+        subject: null,
+        reference: 'https://app.asana.com/0/1/2',
+      },
+      { ...kickOff, reference: 'https://drive.google.com/file/d/1' },
+      { ...kickOff, reference: null },
+    ];
     const changed = await change({ requirementSources: places }).expect(200);
     expect(changed.body).toMatchObject({
       requirementSources: places,
@@ -166,6 +172,48 @@ describe('Features, tests and bugs', () => {
     expect(refused.body.details[0].message).toMatch(/starts with https/);
     await change({ requirementSources: [] }).expect(200);
     expect(await prisma.requirementSource.count()).toBe(0);
+  });
+
+  it('looks for an email in the mailbox of the person who adds it, unless they name another', async () => {
+    const email = { kind: 'EMAIL', subject: 'Opening hours' };
+    const feature = await add('features', {
+      title: 'Opening hours',
+      requirementSources: [
+        email,
+        { ...email, reference: 'info@growrwanda.com' },
+      ],
+    });
+    expect(feature).toMatchObject({
+      requirementSources: [
+        { ...email, reference: habib.email },
+        { ...email, reference: 'info@growrwanda.com' },
+      ],
+      source: 'CLIENT_EMAIL',
+    });
+
+    // Someone else adds an email of their own, and the first one stays in Habib's.
+    const [first] = feature.requirementSources;
+    const promo = { kind: 'EMAIL', subject: 'Promo codes' };
+    const changed = await call(anifa, 'patch', `/features/${feature.id}`, {
+      requirementSources: [first, { ...promo, reference: '' }],
+    }).expect(200);
+    expect(changed.body.requirementSources).toEqual([
+      first,
+      { ...promo, reference: anifa.email },
+    ]);
+
+    const refused = await call(
+      habib,
+      'post',
+      `/projects/${projectId}/features`,
+      { title: 'Promo codes', requirementSources: [{ kind: 'EMAIL' }] },
+    ).expect(400);
+    expect(refused.body.details).toEqual([
+      {
+        path: 'requirementSources.0.subject',
+        message: 'Enter the subject of the email.',
+      },
+    ]);
   });
 
   it('FR-FEA-2: sums up tests and open bugs for the board', async () => {
