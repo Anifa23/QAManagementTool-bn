@@ -74,13 +74,18 @@ export function generatePassword(): string {
   return Array.from({ length: 4 }, group).join('-');
 }
 
+/** What is stored for a password. The key is new each time, which ends older sessions. */
+export async function passwordRecord(password: string) {
+  return { hash: await hashPassword(password), sessionKey: randomUUID() };
+}
+
 /** Sets a person's password and ends every session they have open. */
 export async function savePassword(
   db: Pick<Prisma.TransactionClient, 'password'>,
   userId: string,
   password: string,
 ): Promise<void> {
-  const data = { hash: await hashPassword(password), sessionKey: randomUUID() };
+  const data = await passwordRecord(password);
   await db.password.upsert({
     where: { userId },
     update: data,

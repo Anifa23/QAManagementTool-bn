@@ -8,9 +8,16 @@ import { ConfigService } from '@nestjs/config';
 import { EVK } from '../../../__helpers__';
 import { AuditService } from '../../../audit/v1/services/audit.service';
 import { isAllowedEmail } from '../../../auth/email-domain';
+import { passwordRecord } from '../../../auth/password';
+import { SignUpDto } from '../../../auth/v1/dtos/auth.dto';
 import { isUniqueViolation } from '../../../common/utils/prisma-errors';
 import { Prisma, User } from '../../../generated/prisma/client';
-import { ReviewStatus, StageStatus } from '../../../generated/prisma/enums';
+import {
+  ReviewLevel,
+  ReviewStatus,
+  StageStatus,
+  SystemRole,
+} from '../../../generated/prisma/enums';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateUserDto, UpdateUserDto } from '../dtos/user.dto';
 import { removalProblem, roleChangeProblem } from './team-rules';
@@ -19,6 +26,10 @@ export const USER_NOT_FOUND =
   "We couldn't find that person. They may have been removed from the team.";
 const DUPLICATE =
   'Someone on the team already has that name or email. Both must be unique.';
+const EMAIL_KNOWN =
+  "There's already an account with that email. Sign in instead, or ask an admin for a new password.";
+const NAME_TAKEN =
+  'Someone on the team already has that name. Add your last name, so people can tell you apart.';
 
 @Injectable()
 export class UserService {
@@ -33,6 +44,48 @@ export class UserService {
     return this.prisma.user.findMany({
       where: { active: true },
       orderBy: { name: 'asc' },
+    });
+  }
+
+  /**
+   * Someone creates their own account. They join as a member at peer level,
+   * and only an admin can change that.
+   *
+   * An email that is already known is refused, even if that person was removed:
+   * nothing proves yet that an address belongs to whoever types it, so signing
+   * up must never open an existing account.
+   */
+  async signUp({ password, ...details }: SignUpDto): Promise<User> {
+    this.assertAllowedEmail(details.email);
+    // Made before the transaction starts, because hashing takes a while.
+    const record = await passwordRecord(password);
+    return this.write(async (tx) => {
+      const known = await tx.user.findUnique({
+        where: { email: details.email },
+      });
+      if (known) throw new ConflictException(EMAIL_KNOWN);
+      if (await this.findByName(tx, details.name)) {
+        throw new ConflictException(NAME_TAKEN);
+      }
+
+      const user = await tx.user.create({
+        data: {
+          ...details,
+          role: SystemRole.MEMBER,
+          reviewLevel: ReviewLevel.PEER,
+          password: { create: record },
+        },
+      });
+      await this.audit.record(
+        {
+          userId: user.id,
+          action: 'user.sign_up',
+          entity: 'User',
+          entityId: user.id,
+        },
+        tx,
+      );
+      return user;
     });
   }
 
@@ -149,18 +202,26 @@ export class UserService {
     return tx.user.findMany({ where: { active: true } });
   }
 
-  /** The database compares names exactly; people don't, so check without case. */
-  private async assertNameIsFree(
+  /** The database compares names exactly; people don't, so look without case. */
+  private findByName(
     tx: Prisma.TransactionClient,
     name: string,
     exceptId?: string,
-  ) {
-    const taken = await tx.user.findFirst({
+  ): Promise<User | null> {
+    return tx.user.findFirst({
       where: {
         name: { equals: name, mode: 'insensitive' },
         ...(exceptId ? { id: { not: exceptId } } : {}),
       },
     });
+  }
+
+  private async assertNameIsFree(
+    tx: Prisma.TransactionClient,
+    name: string,
+    exceptId?: string,
+  ) {
+    const taken = await this.findByName(tx, name, exceptId);
     if (!taken) return;
     throw new ConflictException(
       taken.active

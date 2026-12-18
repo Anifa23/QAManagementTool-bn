@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { line } from '../../../common/dtos/fields';
 import { User } from '../../../generated/prisma/client';
 import {
   Department,
@@ -7,9 +8,15 @@ import {
   SystemRole,
 } from '../../../generated/prisma/enums';
 
-const name = z.string().trim().min(1, 'Enter a name.').max(120);
-const email = z.string().trim().toLowerCase().pipe(z.email('Enter an email.'));
-const jobTitle = z.string().trim().min(1, 'Enter a job title.').max(120);
+const name = line('Enter a name.', 120);
+/** Sign-in accepts no more than 254 characters, so a longer email could never be used. */
+const email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254, 'Use 254 characters or fewer.')
+  .pipe(z.email('Enter an email.'));
+const jobTitle = line('Enter a job title.', 120);
 
 /** FR-STD-5 */
 export class CreateUserDto extends createZodDto(
