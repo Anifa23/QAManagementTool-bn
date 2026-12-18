@@ -226,7 +226,8 @@ model RequirementSource {
   featureId String
   order     Int
   kind      RequirementSourceKind
-  reference String? // a link; for EMAIL an address or Gmail label, or null for the project inbox
+  subject   String? // which one it is: the subject of the email, or the name of the recorded meeting
+  reference String? // where it is: a link, or for EMAIL the address whose mailbox has it
   feature   Feature               @relation(fields: [featureId], references: [id], onDelete: Cascade)
 
   @@unique([featureId, order])

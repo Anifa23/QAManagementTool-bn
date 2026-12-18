@@ -85,7 +85,7 @@ export class ProjectService {
       });
       // One after the other, so they are numbered in the order they were typed.
       for (const feature of features) {
-        await this.features.insert(tx, project.id, feature);
+        await this.features.insert(tx, project.id, feature, actor);
       }
       await this.audit.record(
         {

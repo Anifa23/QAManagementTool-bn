@@ -42,8 +42,9 @@ export class FeatureController {
   async create(
     @Param('id', uuidParam(PROJECT_NOT_FOUND)) projectId: string,
     @Body() body: CreateFeatureDto,
+    @CurrentUser() actor: User,
   ) {
-    return toFeatureDto(await this.features.create(projectId, body));
+    return toFeatureDto(await this.features.create(projectId, body, actor));
   }
 
   @Get('features/:id')
@@ -62,8 +63,9 @@ export class FeatureController {
   async update(
     @Param('id', uuidParam(FEATURE_NOT_FOUND)) id: string,
     @Body() body: UpdateFeatureDto,
+    @CurrentUser() actor: User,
   ) {
-    return toFeatureDto(await this.features.update(id, body));
+    return toFeatureDto(await this.features.update(id, body, actor));
   }
 
   @Delete('features/:id')

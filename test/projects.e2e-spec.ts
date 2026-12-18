@@ -65,8 +65,8 @@ describe('Projects', () => {
         {
           title: 'Promo codes',
           requirementSources: [
-            { kind: 'EMAIL' },
-            { kind: 'RECORDING', reference: meet },
+            { kind: 'EMAIL', subject: 'Codes for December' },
+            { kind: 'RECORDING', subject: 'Kick-off', reference: meet },
           ],
         },
       ],
@@ -80,14 +80,19 @@ describe('Projects', () => {
         num: 1,
         title: 'Opening hours',
         status: 'REQUESTED',
-        requirementSources: [{ kind: 'EMAIL', reference: null }],
+        requirementSources: [],
       },
       {
         num: 2,
         title: 'Promo codes',
         requirementSources: [
-          { kind: 'EMAIL', reference: null },
-          { kind: 'RECORDING', reference: meet },
+          {
+            kind: 'EMAIL',
+            subject: 'Codes for December',
+            // Nobody named a mailbox, so it is the one of whoever added it.
+            reference: member.email,
+          },
+          { kind: 'RECORDING', subject: 'Kick-off', reference: meet },
         ],
       },
     ]);

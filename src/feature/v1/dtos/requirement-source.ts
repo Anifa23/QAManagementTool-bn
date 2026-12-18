@@ -14,61 +14,70 @@ function isWebLink(value: string, host?: string): boolean {
   );
 }
 
-/** What is wrong with a place to fetch requirements from, or null. */
-export function referenceProblem(
-  kind: RequirementSourceKind,
-  reference: string | null,
-): string | null {
-  switch (kind) {
-    case 'EMAIL':
-      // An address or a Gmail label. Empty means the project inbox.
-      return null;
-    case 'RECORDING':
-      return isWebLink(reference ?? '')
-        ? null
-        : 'Paste the link to the recording or its transcript.';
-    case 'ASANA':
-      return isWebLink(reference ?? '', 'asana.com')
-        ? null
-        : 'Paste a link from Asana, starting with https://app.asana.com.';
-    case 'OTHER':
-      return isWebLink(reference ?? '')
-        ? null
-        : 'Paste a link that starts with https://.';
-  }
-}
+/** Blank means "not given". */
+const text = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `Use ${max.toLocaleString('en-US')} characters or fewer.`)
+    .nullish()
+    .transform((value) => value || null);
 
-const reference = z
-  .string()
-  .trim()
-  .max(2000, 'Use 2,000 characters or fewer.')
-  .nullish()
-  .transform((value) => value || null);
+/**
+ * One place to fetch requirements from. An email is known by its subject and a
+ * recording by the name of the meeting, so that nobody has to guess which one
+ * is meant. Other tools have a link that says so.
+ */
+const requirementSource = z
+  .strictObject({
+    kind: z.enum(RequirementSourceKind),
+    subject: text(500),
+    reference: text(2000),
+  })
+  .superRefine(({ kind, subject, reference }, context) => {
+    const refuse = (field: 'subject' | 'reference', message: string) =>
+      context.addIssue({ code: 'custom', path: [field], message });
+    switch (kind) {
+      case 'EMAIL':
+        if (!subject) refuse('subject', 'Enter the subject of the email.');
+        // Left out, it is the mailbox of whoever saves the feature.
+        if (reference && !z.email().safeParse(reference).success) {
+          refuse('reference', 'Enter the full email address of the mailbox.');
+        }
+        break;
+      case 'RECORDING':
+        if (!subject) refuse('subject', 'Enter the name of the meeting.');
+        if (reference && !isWebLink(reference)) {
+          refuse(
+            'reference',
+            'Paste the link to the recording or its transcript.',
+          );
+        }
+        break;
+      case 'ASANA':
+        if (!isWebLink(reference ?? '', 'asana.com')) {
+          refuse(
+            'reference',
+            'Paste a link from Asana, starting with https://app.asana.com.',
+          );
+        }
+        break;
+      case 'OTHER':
+        if (!isWebLink(reference ?? '')) {
+          refuse('reference', 'Paste a link that starts with https://.');
+        }
+    }
+  });
 
 export const requirementSources = z
-  .array(
-    z
-      .strictObject({ kind: z.enum(RequirementSourceKind), reference })
-      .superRefine((source, context) => {
-        const message = referenceProblem(source.kind, source.reference);
-        if (message) {
-          context.addIssue({ code: 'custom', path: ['reference'], message });
-        }
-      }),
-  )
+  .array(requirementSource)
   .max(10, 'Add up to 10 places.');
 
-export type RequirementSourceInput = z.output<
-  typeof requirementSources
->[number];
-
-/** Email, from the project inbox, unless someone says otherwise. */
-export const DEFAULT_REQUIREMENT_SOURCES: RequirementSourceInput[] = [
-  { kind: RequirementSourceKind.EMAIL, reference: null },
-];
+export type RequirementSourceInput = z.output<typeof requirementSource>;
 
 export const requirementSourceSchema = z.object({
   kind: z.enum(RequirementSourceKind),
+  subject: z.string().nullable(),
   reference: z.string().nullable(),
 });
 

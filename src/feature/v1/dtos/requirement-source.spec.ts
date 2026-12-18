@@ -1,31 +1,65 @@
 import { describe, expect, it } from 'vitest';
 import { featureSourceOf, requirementSources } from './requirement-source';
 
-const check = (kind: string, reference?: string) =>
-  requirementSources.safeParse([{ kind, reference }]);
+const check = (source: object) => requirementSources.safeParse([source]);
+const problems = (source: object) =>
+  check(source).error?.issues.map(({ path, message }) => [path[1], message]);
 
 describe('where requirements are fetched from', () => {
-  it('email needs nothing more: empty means the project inbox', () => {
-    expect(check('EMAIL').data).toEqual([{ kind: 'EMAIL', reference: null }]);
-    expect(check('EMAIL', '  ').data?.[0].reference).toBeNull();
-    expect(check('EMAIL', ' client-a ').data?.[0].reference).toBe('client-a');
+  it('an email needs its subject, and may name a mailbox', () => {
+    const email = { kind: 'EMAIL', subject: ' Opening hours ' };
+    expect(check(email).data).toEqual([
+      { kind: 'EMAIL', subject: 'Opening hours', reference: null },
+    ]);
+    const reference = 'info@growrwanda.com';
+    expect(check({ ...email, reference }).data?.[0]).toMatchObject({
+      reference,
+    });
+    for (const subject of [undefined, null, '  ']) {
+      expect(problems({ kind: 'EMAIL', subject })).toEqual([
+        ['subject', 'Enter the subject of the email.'],
+      ]);
+    }
+    for (const wrong of ['client-a', 'info.growrwanda.com', 'a@b@c.com']) {
+      expect(problems({ ...email, reference: wrong })).toEqual([
+        ['reference', 'Enter the full email address of the mailbox.'],
+      ]);
+    }
   });
 
-  it('a recording, Asana and other tools need a link', () => {
-    const meet = 'https://drive.google.com/file/d/1/view';
-    expect(check('RECORDING', meet).success).toBe(true);
-    expect(check('RECORDING').success).toBe(false);
-    expect(check('ASANA', 'https://app.asana.com/0/1/2').success).toBe(true);
-    expect(check('OTHER', 'https://app.clickup.com/t/1').success).toBe(true);
-    for (const link of [meet, 'https://asana.com.evil.com', 'asana']) {
-      expect(check('ASANA', link).success).toBe(false);
+  it('a recording needs the name of the meeting, and may have a link', () => {
+    const call = { kind: 'RECORDING', subject: 'Kick-off with Client A' };
+    const reference = 'https://drive.google.com/file/d/1/view';
+    expect(check(call).data).toEqual([{ ...call, reference: null }]);
+    expect(check({ ...call, reference }).success).toBe(true);
+    expect(problems({ kind: 'RECORDING', reference })).toEqual([
+      ['subject', 'Enter the name of the meeting.'],
+    ]);
+    expect(problems({ ...call, reference: 'in my drive' })).toEqual([
+      ['reference', 'Paste the link to the recording or its transcript.'],
+    ]);
+  });
+
+  it('Asana and other tools need a link', () => {
+    const task = 'https://app.asana.com/0/1/2';
+    expect(check({ kind: 'ASANA', reference: task }).success).toBe(true);
+    expect(check({ kind: 'OTHER', reference: task }).success).toBe(true);
+    expect(check({ kind: 'OTHER' }).success).toBe(false);
+    for (const reference of [
+      'https://app.clickup.com/t/1',
+      'https://asana.com.evil.com',
+      'asana',
+      undefined,
+    ]) {
+      expect(check({ kind: 'ASANA', reference }).success).toBe(false);
     }
   });
 
   it('refuses links that could run code', () => {
-    for (const link of ['javascript:alert(1)', 'data:text/html,hi']) {
-      expect(check('OTHER', link).success).toBe(false);
-      expect(check('RECORDING', link).success).toBe(false);
+    for (const reference of ['javascript:alert(1)', 'data:text/html,hi']) {
+      for (const kind of ['RECORDING', 'ASANA', 'OTHER']) {
+        expect(check({ kind, subject: 'Call', reference }).success).toBe(false);
+      }
     }
   });
 
